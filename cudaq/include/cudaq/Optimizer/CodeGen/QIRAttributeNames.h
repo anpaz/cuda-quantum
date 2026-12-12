@@ -62,4 +62,9 @@ static constexpr const char MultipleReturnPointsFlagName[] =
     "multiple_return_points";
 } // namespace qir1_0
 
+/// Reserved label of the one-element tuple that wraps an explicit record in the
+/// output log, with the encoding version. When the record has a user label, the
+/// envelope's label is this text, a `:`, and the percent-encoded user label.
+static constexpr const char RecordEnvelopeLabel[] = "cudaq.record.v1";
+
 } // namespace cudaq::opt

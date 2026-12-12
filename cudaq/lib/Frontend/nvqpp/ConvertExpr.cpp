@@ -12,6 +12,8 @@
 #include "cudaq/Optimizer/Builder/Marshal.h"
 #include "cudaq/Optimizer/Dialect/QEC/QECOps.h"
 #include "llvm/Support/Debug.h"
+#include "llvm/Support/FormatVariadic.h"
+#include "llvm/Support/JSON.h"
 #include "mlir/Dialect/Complex/IR/Complex.h"
 #include "mlir/Dialect/Math/IR/Math.h"
 #include <cstdint>
@@ -1630,6 +1632,34 @@ bool QuakeBridgeVisitor::visitMathLibFunc(clang::CallExpr *x,
   return false;
 }
 
+/// Whether the source type of a recorded value can be recorded.
+static bool canRecordType(clang::QualType qt, clang::ASTContext &ctx) {
+  qt = qt.getCanonicalType().getNonReferenceType().getUnqualifiedType();
+  if (const auto *bt = qt->getAs<clang::BuiltinType>()) {
+    if (bt->getKind() == clang::BuiltinType::Bool || bt->isInteger())
+      return true;
+    if (bt->isFloatingPoint()) {
+      auto bits = ctx.getTypeSize(qt);
+      return bits == 32 || bits == 64;
+    }
+    return false;
+  }
+  if (const auto *rd = qt->getAsCXXRecordDecl()) {
+    // A measurement result is recorded as a Boolean.
+    if (rd->getName() == "measure_result" || rd->getName() == "measure_handle")
+      return true;
+    if (const auto *cts =
+            dyn_cast<clang::ClassTemplateSpecializationDecl>(rd)) {
+      auto name = rd->getName();
+      const auto &args = cts->getTemplateArgs();
+      if ((name == "vector" && args.size() > 0) ||
+          (name == "array" && args.size() > 1))
+        return canRecordType(args[0].getAsType(), ctx);
+    }
+  }
+  return false;
+}
+
 bool QuakeBridgeVisitor::lowerCall(clang::CallExpr *x, OperandStack &stack) {
   auto loc = toLocation(x->getSourceRange());
   // The called function is reified as a Value in the IR.
@@ -2004,6 +2034,62 @@ bool QuakeBridgeVisitor::lowerCall(clang::CallExpr *x, OperandStack &stack) {
               isControl = structTypeAsRecord->getName() == "ctrl";
             }
       }
+
+    if (funcName == "record") {
+      if (args.empty() || args.size() > 2) {
+        reportClangError(x, mangler,
+                         "cudaq::record takes a value and an "
+                         "optional label");
+        return false;
+      }
+      // Check the call before emitting any IR for it.
+      Value v = args[0];
+      Type valueTy = v.getType();
+      if (auto ptrTy = dyn_cast<cudaq::cc::PointerType>(valueTy))
+        valueTy = ptrTy.getElementType();
+      if (isa<cudaq::quake::RefType, cudaq::quake::VeqType,
+              cudaq::quake::WireType>(valueTy)) {
+        reportClangError(x, mangler,
+                         "cannot record a qubit; measure it and record the "
+                         "result");
+        return false;
+      }
+      if (!canRecordType(x->getArg(0)->getType(), *getContext())) {
+        // Only scalars and sequences of scalars are supported so far.
+        reportClangError(x, mangler, "this type cannot be recorded");
+        return false;
+      }
+      clang::StringLiteral *label = nullptr;
+      if (args.size() == 2) {
+        label =
+            dyn_cast<clang::StringLiteral>(x->getArg(1)->IgnoreParenImpCasts());
+        if (!label) {
+          reportClangError(x, mangler,
+                           "the label of cudaq::record must be a string "
+                           "literal");
+          return false;
+        }
+      }
+
+      // The value is passed by reference; read it at the call.
+      if (auto ptrTy = dyn_cast<cudaq::cc::PointerType>(v.getType()))
+        if (!isa<cudaq::cc::ArrayType>(ptrTy.getElementType()))
+          v = cudaq::cc::LoadOp::create(builder, loc, v);
+      if (isa<cudaq::quake::MeasureType>(v.getType()))
+        v = cudaq::quake::DiscriminateOp::create(builder, loc,
+                                                 builder.getI1Type(), v);
+      else if (auto seqTy = dyn_cast<cudaq::cc::SequenceType>(v.getType()))
+        if (isa<cudaq::quake::MeasureType>(seqTy.getElementType()))
+          v = cudaq::quake::DiscriminateOp::create(
+              builder, loc, cudaq::cc::SequenceType::get(builder.getI1Type()),
+              v);
+      auto *evince = cudaq::quake::EvinceOp::create(builder, loc, ValueRange{v})
+                         .getOperation();
+      evince->setAttr("record", builder.getUnitAttr());
+      if (label)
+        evince->setAttr("label", builder.getStringAttr(label->getString()));
+      return true;
+    }
 
     if (funcName == "exp_pauli") {
       assert(args.size() > 2);

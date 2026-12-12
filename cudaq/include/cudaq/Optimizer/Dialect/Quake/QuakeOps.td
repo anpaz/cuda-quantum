@@ -2165,11 +2165,21 @@ def quake_EvinceOp : QuakeOp<"evince"> {
     Do not read this overly literally. Using this operation on a value of
     quantum type simply does \e not mean that a qubit is anything more than
     evincive and interesting.
+
+    An `evince` that carries the `record` attribute is an explicit user record
+    (`cudaq::record` / `cudaq.record`). It has exactly one classical operand and
+    no results; quantum operands are rejected. `label` is the optional
+    user-supplied string literal.
   }];
 
   let arguments = (ins
     Variadic<AnyType>:$args,
-    UnitAttr:$compilerGenerated
+    UnitAttr:$compilerGenerated,
+    OptionalAttr<StrAttr>:$label,
+    // TEMPORARY(implicit-output): once implicit output is removed and the
+    // return values of `run` are records, every `evince` is an explicit record
+    // and this attribute can go.
+    UnitAttr:$record
   );
   let results = (outs Variadic<AnyQLinearType>:$outs);
   let hasVerifier = 1;
@@ -2181,7 +2191,8 @@ def quake_EvinceOp : QuakeOp<"evince"> {
       for (mlir::Value v : args)
         if (cudaq::quake::isLinearType(v.getType()))
           resultTypes.push_back(v.getType());
-      build($_builder, $_state, resultTypes, args, compilerGenerated);
+      build($_builder, $_state, resultTypes, args, compilerGenerated,
+            /*label=*/nullptr, /*record=*/false);
     }]>
   ];
   let assemblyFormat =

@@ -1807,6 +1807,18 @@ BUILTIN_GATE_OPS(INSTANTIATE_OPERATOR_CANONICALIZATION)
 //===----------------------------------------------------------------------===//
 
 LogicalResult cudaq::quake::EvinceOp::verify() {
+  if (getRecord()) {
+    // An explicit record publishes exactly one classical value.
+    if (getArgs().size() != 1)
+      return emitOpError("an explicit record must have exactly one operand");
+    if (getCompilerGenerated())
+      return emitOpError("an explicit record cannot be compiler generated");
+    Type ty = getArgs().front().getType();
+    if (isQuantumReferenceType(ty) || isQuantumValueType(ty))
+      return emitOpError("cannot record a quantum value; measure it first");
+  } else if (getLabel()) {
+    return emitOpError("'label' requires 'record'");
+  }
   SmallVector<Type> expected;
   for (Value v : getArgs())
     if (isLinearType(v.getType()))

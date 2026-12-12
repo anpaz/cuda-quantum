@@ -10,6 +10,7 @@
 #include "NVQIRUtil.h"
 #include "QIRTypes.h"
 #include "common/AnalysisScope.h"
+#include "common/FmtCore.h"
 #include "common/PluginUtils.h"
 #include "common/Trace.h"
 #include "resourcecounter/ResourceCounterScope.h"
@@ -524,7 +525,9 @@ void __quantum__rt__int_record_output(std::int64_t val, const char *label) {
 }
 
 void __quantum__rt__double_record_output(double val, const char *label) {
-  quantumRTGenericRecordOutput("DOUBLE", val, label);
+  // `{}` writes the shortest text that reads back as exactly `val`; the
+  // stream's default of six significant digits would lose precision.
+  quantumRTGenericRecordOutput("DOUBLE", fmt::format("{}", val), label);
 }
 
 void __quantum__rt__tuple_record_output(std::uint64_t len, const char *label) {

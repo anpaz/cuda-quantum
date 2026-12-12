@@ -18,6 +18,7 @@
 #include "cudaq/qis/qkernel.h"
 #include "cudaq/qis/qreg.h"
 #include "cudaq/qis/qvector.h"
+#include "cudaq/qis/record.h"
 #include "cudaq/utils/cudaq_utils.h"
 #include <algorithm>
 #include <cstdint>
